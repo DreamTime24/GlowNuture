@@ -4,7 +4,7 @@
 const CDN='https://www.gstatic.com/firebasejs/11.10.0/';
 let sdk,pending,resolver,totpSecret,appCheck,captchaScript;
 const toast=(m,t)=>window.GNStore?.toast(m,t);
-const errorMessage=e=>({'auth/invalid-credential':'Incorrect email or password.','auth/operation-not-allowed':'Enable this provider in the Firebase Console.','auth/unauthorized-domain':'Add this domain to Firebase authorized domains.','auth/popup-blocked':'Allow the sign-in popup to open.','auth/popup-closed-by-user':'The sign-in popup was closed.','auth/email-already-in-use':'An account already exists for this email. Sign in or reset your password.','auth/requires-recent-login':'Sign out and sign in again.'}[e.code]||e.message||'Authentication failed.');
+const errorMessage=e=>({'auth/invalid-credential':'Incorrect email or password.','auth/operation-not-allowed':'Enable this provider in the Firebase Console.','auth/unauthorized-domain':'Add this domain to Firebase authorized domains.','auth/email-already-in-use':'An account already exists for this email. Sign in or reset your password.','auth/requires-recent-login':'Sign out and sign in again.'}[e.code]||e.message||'Authentication failed.');
 async function init(){
   if(pending)return pending;
   pending=(async()=>{
@@ -51,15 +51,36 @@ async function captcha(action,scope=document){
   if(!token)throw new Error('Complete the verification challenge.');
   return token;
 }
-async function exchange(user,name,form){
-  const result=await GNApi.post('/api/auth/firebase/session',{id_token:await user.getIdToken(true),name:name||null,recaptcha_token:await captcha('login',form||document)});
+async function exchange(user,name,form,recaptchaToken){
+  const verification=recaptchaToken===undefined?await captcha('login',form||document):recaptchaToken;
+  const result=await GNApi.post('/api/auth/firebase/session',{id_token:await user.getIdToken(true),name:name||null,recaptcha_token:verification});
   GNStore.store.setUser(result);await GNStore.loadCustomer();GNStore.render();return result;
 }
-async function complete(result,name,form){
-  resolver=null;const user=await exchange(result.user,name,form);
+async function complete(result,name,form,recaptchaToken){
+  resolver=null;const user=await exchange(result.user,name,form,recaptchaToken);
   toast(user.email_verified?'Signed in.':'Check your email and verify it before placing an order.','ok');
   const intended=sessionStorage.getItem('gn_return_to');sessionStorage.removeItem('gn_return_to');
   location.hash=intended==='admin'&&user.role!=='customer'?'#/admin':'#/account';
+}
+const GOOGLE_REDIRECT_KEY='gn_google_redirect',GOOGLE_REDIRECT_PENDING_KEY='gn_google_redirect_pending';
+async function finishGoogleRedirect(){
+  const savedText=sessionStorage.getItem(GOOGLE_REDIRECT_KEY);if(!savedText)return;
+  try{
+    const s=await init(),result=await s.getRedirectResult(s.auth);
+    if(!result?.user)return;
+    let saved={};try{saved=JSON.parse(savedText);}catch(_){}
+    const token=saved.recaptchaToken??null;
+    if(token&&Date.now()-Number(saved.startedAt||0)>110000){
+      sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY,'1');
+      const button=document.querySelector('[data-firebase-action="google"]');
+      if(button)button.textContent='Finish Google sign-in';
+      await mountCaptcha();toast('Google sign-in is ready. Complete verification, then click Finish Google sign-in.','ok');return;
+    }
+    await complete(result,null,document,token);
+  }catch(error){
+    if(error.code==='auth/multi-factor-auth-required'){try{await mfa(error);}catch(next){toast(errorMessage(next),'err');}}
+    else toast(errorMessage(error),'err');
+  }finally{sessionStorage.removeItem(GOOGLE_REDIRECT_KEY);}
 }
 async function mfa(error){
   const s=await init();resolver=s.getMultiFactorResolver(s.auth,error);
@@ -109,17 +130,23 @@ document.addEventListener('click',async event=>{
   event.preventDefault();button.disabled=true;
   try{
     const s=await init(),cfg=await GNConfigReady,action=button.dataset.firebaseAction;
-    if(action==='google'||action==='facebook'){
-      if(!cfg.firebase[action])throw new Error('Provider setup pending.');
-      await captcha('login');
-      const provider=action==='google'?new s.GoogleAuthProvider():new s.FacebookAuthProvider();
-      if(action==='facebook')provider.addScope('email');
-      await complete(await s.signInWithPopup(s.auth,provider),null,document);
+    if(action==='google'){
+      if(!cfg.firebase.google)throw new Error('Google sign-in is currently unavailable.');
+      if(sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY)==='1'&&s.auth.currentUser){
+        const token=await captcha('login');
+        await complete({user:s.auth.currentUser},null,document,token);
+        sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);button.textContent='Google';
+      }else{
+        const token=await captcha('login');
+        sessionStorage.setItem(GOOGLE_REDIRECT_KEY,JSON.stringify({recaptchaToken:token,startedAt:Date.now()}));
+        await s.signInWithRedirect(s.auth,new s.GoogleAuthProvider());
+      }
     }else if(action==='verify'){if(!s.auth.currentUser)throw new Error('Sign in required');await s.sendEmailVerification(s.auth.currentUser);toast('Verification email sent.','ok');}
     else if(action==='refresh-identity'){if(!s.auth.currentUser)throw new Error('Sign in required');await s.reload(s.auth.currentUser);await exchange(s.auth.currentUser);toast('Verification status refreshed.','ok');}
   }catch(error){if(error.code==='auth/multi-factor-auth-required'){try{await mfa(error);}catch(next){toast(errorMessage(next),'err');}}else toast(errorMessage(error),'err');}
   finally{if(button.isConnected)button.disabled=false;}
 });
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',finishGoogleRedirect,{once:true});else finishGoogleRedirect();
 async function enablePush(){
   const s=await init(),cfg=await GNConfigReady;
   if(!s.auth.currentUser||!GNStore.store.state.user)throw new Error('Sign in to enable push.');
