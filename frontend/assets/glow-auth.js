@@ -59,7 +59,7 @@ const TEMPLATE = `<div class="gn-auth">
         <label class="field"><span class="lbl">Email <span class="req">*</span></span><input class="input en" name="email" type="email" required autocomplete="email" placeholder="name@email.com"/></label>
         <label class="field"><span class="lbl">Password <span class="req">*</span></span>${pw("password", "new-password")}</label>
         <label class="gn-checkbox"><input type="checkbox" required><span>I accept the <a href="#/page/terms">terms</a> and <a href="#/page/privacy">privacy policy</a>.</span></label><div data-recaptcha="login"></div><button class="btn btn-primary btn-block btn-lg" type="submit">Create account</button></form>
-      <div class="gn-social-login"><button class="btn btn-outline" data-firebase-action="google">Google</button><button class="btn btn-outline" data-firebase-action="facebook" disabled>Facebook · setup pending</button></div>
+      <div class="gn-social-login"><button class="btn btn-outline" data-firebase-action="google">Google</button></div>
       <details><summary>Forgot password?</summary><form data-firebase="reset"><label class="field"><span class="lbl">Email</span><input class="input en" name="email" type="email" required autocomplete="email"></label><button class="btn btn-outline btn-block" type="submit">Reset email</button></form></details>
       <p class="gn-auth-note">${SHIELD}<span>Firebase manages your password. The store verifies identity server-side and uses an HttpOnly cookie. Verify your email before ordering.</span></p>
     </div></section></div>`;
@@ -69,9 +69,8 @@ function mount() {
   if (!app || !$("#loginForm", app) || $(".gn-auth", app)) return;
   app.innerHTML=TEMPLATE;
   GNConfigReady.then(cfg=>{
-    const google=$('[data-firebase-action="google"]',app),facebook=$('[data-firebase-action="facebook"]',app);
+    const google=$('[data-firebase-action="google"]',app);
     if(google)google.disabled=!cfg.firebase?.google;
-    if(facebook){facebook.disabled=!cfg.firebase?.facebook;facebook.textContent=cfg.firebase?.facebook?'Facebook':'Facebook · setup pending';}
   });
   document.dispatchEvent(new CustomEvent('gn-auth-mounted'));
   const listenerController=new AbortController();
