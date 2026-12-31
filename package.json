@@ -12,6 +12,6 @@
   },
   "dependencies": {
     "@supabase/server": "^1.9.2",
-    "firebase": "^13.0.0"
+    "firebase": "^13.5.1"
   }
 }
